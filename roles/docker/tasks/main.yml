@@ -1,24 +1,33 @@
 ---
+- name: Check whether Docker is installed
+  ansible.builtin.stat:
+    path: /usr/bin/docker
+  register: docker_bin
+
 - name: Download Docker's official install script
   ansible.builtin.get_url:
     url: https://get.docker.com
     dest: /tmp/get-docker.sh
     mode: "0755"
-  when: not ansible_check_mode
+  when: not docker_bin.stat.exists and not ansible_check_mode
 
 - name: Install Docker
   ansible.builtin.command: sh /tmp/get-docker.sh
   args:
     creates: /usr/bin/docker
 
+# In a --check run on a fresh box Docker isn't really installed, so the
+# docker group and service don't exist yet; skip instead of failing.
 - name: Let the login user run docker without sudo
   ansible.builtin.user:
     name: "{{ ansible_user }}"
     groups: docker
     append: true
+  when: docker_bin.stat.exists or not ansible_check_mode
 
 - name: Start Docker at boot
   ansible.builtin.service:
     name: docker
     state: started
     enabled: true
+  when: docker_bin.stat.exists or not ansible_check_mode
