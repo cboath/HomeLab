@@ -1,0 +1,49 @@
+---
+# Light touch everywhere; full management only where manage_packages /
+# harden_ssh are true (the lab Pis).
+
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Upgrade packages
+  ansible.builtin.apt:
+    upgrade: dist
+  when: manage_packages | bool
+
+- name: Install base tools
+  ansible.builtin.apt:
+    name:
+      - curl
+      - git
+      - htop
+      - vim
+      - unattended-upgrades
+    state: present
+  when: manage_packages | bool
+
+- name: Enable automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    mode: "0644"
+  when: manage_packages | bool
+
+- name: Harden SSH (key-only, no root login)
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-homelab.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  when: harden_ssh | bool
+  notify: Restart ssh

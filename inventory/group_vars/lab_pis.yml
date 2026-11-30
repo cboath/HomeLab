@@ -1,0 +1,4 @@
+---
+# Fresh Pis that Ansible fully owns.
+manage_packages: true
+harden_ssh: true

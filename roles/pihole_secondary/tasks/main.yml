@@ -1,0 +1,21 @@
+---
+# A second Pi-hole on the Pi 400, so DNS keeps working when the primary is
+# down. nebula-sync copies blocklists and settings from the primary every hour.
+# Requires Pi-hole v6 on the primary (check: pihole -v on the Pi-hole Pi).
+
+- name: Create Pi-hole directory
+  ansible.builtin.file:
+    path: /opt/pihole
+    state: directory
+    mode: "0750"
+
+- name: Write compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: /opt/pihole/compose.yml
+    mode: "0600"
+
+- name: Start Pi-hole and nebula-sync
+  community.docker.docker_compose_v2:
+    project_src: /opt/pihole
+    state: present

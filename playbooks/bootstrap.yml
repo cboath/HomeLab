@@ -1,0 +1,22 @@
+---
+# First contact with each box: install your SSH key so every later run is
+# passwordless. Safe on every host, including the dedicated Pis and Jarvis.
+#
+#   ansible-playbook playbooks/bootstrap.yml -k -K
+#     -k  asks for the SSH password (only needed until the key is in place)
+#     -K  asks for the sudo password (Jarvis needs it; Pis usually don't)
+#
+# Limit to one box while testing:  --limit pi5
+
+- name: Bootstrap SSH access
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Install lab SSH key for the login user
+      ansible.posix.authorized_key:
+        user: "{{ ansible_user }}"
+        key: "{{ lab_ssh_public_key }}"
+        state: present
+
+    - name: Confirm the box answers
+      ansible.builtin.ping:

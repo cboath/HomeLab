@@ -1,0 +1,14 @@
+---
+# Exposes CPU, memory, disk, temperature and network metrics on :9100.
+# The Pi 5 will scrape these with Prometheus in Phase 2.
+
+- name: Install node_exporter
+  ansible.builtin.apt:
+    name: prometheus-node-exporter
+    state: present
+
+- name: Start node_exporter at boot
+  ansible.builtin.service:
+    name: prometheus-node-exporter
+    state: started
+    enabled: true

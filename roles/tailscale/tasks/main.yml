@@ -1,0 +1,59 @@
+---
+# Makes a host a Tailscale subnet router: from anywhere on your tailnet you
+# can reach every box on the LAN without opening router ports.
+# Jarvis is the main route; the Pi 400 joins later as the backup (Tailscale
+# fails over between routers that advertise the same subnet).
+# After the first run on a host, approve its route in the Tailscale admin
+# console (Machines > <host> > Edit route settings).
+
+- name: Download Tailscale's official install script
+  ansible.builtin.get_url:
+    url: https://tailscale.com/install.sh
+    dest: /tmp/install-tailscale.sh
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Install Tailscale
+  ansible.builtin.command: sh /tmp/install-tailscale.sh
+  args:
+    creates: /usr/bin/tailscale
+
+- name: Enable IP forwarding
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    sysctl_file: /etc/sysctl.d/99-tailscale.conf
+    reload: true
+  loop:
+    - net.ipv4.ip_forward
+    - net.ipv6.conf.all.forwarding
+
+- name: Check whether Tailscale is already logged in
+  ansible.builtin.command: tailscale status
+  register: tailscale_status
+  changed_when: false
+  failed_when: false
+
+- name: Join the tailnet and advertise the LAN (new installs)
+  ansible.builtin.command: >-
+    tailscale up
+    --authkey={{ tailscale_authkey }}
+    --advertise-routes={{ lan_cidr }}
+    --accept-dns=false
+    --hostname={{ inventory_hostname }}
+  when: tailscale_status.rc != 0
+  changed_when: true
+  no_log: true
+
+- name: Read the routes this host already advertises
+  ansible.builtin.command: tailscale debug prefs
+  register: tailscale_prefs
+  changed_when: false
+  when: tailscale_status.rc == 0
+
+- name: Advertise the LAN (hosts already on the tailnet)
+  ansible.builtin.command: tailscale set --advertise-routes={{ lan_cidr }}
+  when:
+    - tailscale_status.rc == 0
+    - lan_cidr not in tailscale_prefs.stdout
+  changed_when: true

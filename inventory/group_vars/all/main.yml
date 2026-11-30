@@ -1,0 +1,18 @@
+---
+# SSH login used on every box.
+ansible_user: ttr
+
+# Public key that bootstrap.yml installs everywhere.
+lab_ssh_public_key: "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"
+
+timezone: America/Chicago
+
+# Your home LAN, advertised to Tailscale by the subnet router.
+lan_cidr: 192.168.4.0/22            # eero default range (192.168.4.0 - 192.168.7.255)
+
+# Primary Pi-hole (the existing one). Used by the backup Pi-hole's sync job.
+pihole_primary_url: "http://{{ hostvars['pihole'].ansible_host }}"
+
+# Safe defaults: only lab_pis turn these on (see group_vars/lab_pis.yml).
+manage_packages: false
+harden_ssh: false

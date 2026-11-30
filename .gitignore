@@ -1,0 +1,9 @@
+# Secrets never go in git
+inventory/group_vars/all/secrets.yml
+*.vault-pass
+.vault_pass
+
+# Local Ansible clutter
+collections/
+*.retry
+.DS_Store

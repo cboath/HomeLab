@@ -1,0 +1,29 @@
+---
+# The whole lab. Re-run any time; every role is idempotent.
+#   ansible-playbook playbooks/site.yml
+#   ansible-playbook playbooks/site.yml --limit pi400 --check --diff   (dry run)
+
+- name: Baseline for every box
+  hosts: all
+  become: true
+  roles:
+    - common
+    - node_exporter
+
+- name: Docker on the lab Pis
+  hosts: docker_hosts
+  become: true
+  roles:
+    - docker
+
+- name: Tailscale subnet router
+  hosts: tailscale_routers
+  become: true
+  roles:
+    - tailscale
+
+- name: Backup Pi-hole, synced from the primary
+  hosts: pihole_secondary
+  become: true
+  roles:
+    - pihole_secondary
