@@ -7,3 +7,6 @@ inventory/group_vars/all/secrets.yml
 collections/
 *.retry
 .DS_Store
+
+# Local Ansible config (contains machine-specific vault password path)
+ansible.cfg
