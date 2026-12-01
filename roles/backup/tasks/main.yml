@@ -1,0 +1,108 @@
+---
+# Nightly encrypted backups to S3 with restic.
+# Manual run:      sudo systemctl start homelab-backup && journalctl -u homelab-backup -f
+# Browse/restore:  sudo homelab-restic snapshots   (any restic command works)
+
+- name: Check installed restic version
+  ansible.builtin.command: /usr/local/bin/restic version
+  register: backup_restic_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Download restic {{ backup_restic_version }}
+  ansible.builtin.get_url:
+    url: "{{ backup_restic_release_url }}/restic_{{ backup_restic_version }}_linux_{{ backup_restic_arch }}.bz2"
+    dest: /tmp/restic.bz2
+    checksum: "sha256:{{ backup_restic_release_url }}/SHA256SUMS"
+    mode: "0644"
+  when:
+    - backup_restic_version not in backup_restic_installed.stdout | default('')
+    - not ansible_check_mode
+
+- name: Install restic {{ backup_restic_version }}
+  ansible.builtin.shell: set -o pipefail && bunzip2 -c /tmp/restic.bz2 > /usr/local/bin/restic && chmod 0755 /usr/local/bin/restic
+  args:
+    executable: /bin/bash
+  when:
+    - backup_restic_version not in backup_restic_installed.stdout | default('')
+    - not ansible_check_mode
+  changed_when: true
+
+- name: Create config and dump directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - /etc/restic
+    - "{{ backup_dump_dir }}"
+
+- name: Write credentials (root-only)
+  ansible.builtin.copy:
+    dest: /etc/restic/env
+    mode: "0600"
+    content: |
+      export RESTIC_REPOSITORY={{ backup_repository | quote }}
+      export RESTIC_PASSWORD={{ restic_password | quote }}
+      export AWS_ACCESS_KEY_ID={{ backup_aws_access_key_id | quote }}
+      export AWS_SECRET_ACCESS_KEY={{ backup_aws_secret_access_key | quote }}
+      export KUMA_PUSH_URL={{ backup_kuma_push_url | quote }}
+  no_log: true
+
+- name: Write backup and exclude lists
+  ansible.builtin.copy:
+    dest: "/etc/restic/{{ item.name }}"
+    mode: "0644"
+    content: "{{ item.lines | join('\n') }}\n"
+  loop:
+    - { name: paths, lines: "{{ backup_paths + [backup_dump_dir] }}" }
+    - { name: excludes, lines: "{{ backup_excludes }}" }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Write database dump commands
+  ansible.builtin.template:
+    src: dumps.sh.j2
+    dest: /etc/restic/dumps.sh
+    mode: "0700"
+
+- name: Install backup scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    mode: "0755"
+  loop:
+    - homelab-backup
+    - homelab-restic
+
+- name: Install systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - homelab-backup.service
+    - homelab-backup.timer
+  notify: Reload systemd
+
+- name: Create the restic repository if it doesn't exist yet
+  ansible.builtin.shell: |
+    set -e
+    . /etc/restic/env
+    /usr/local/bin/restic cat config >/dev/null 2>&1 && echo exists || /usr/local/bin/restic init
+  args:
+    executable: /bin/bash
+  register: backup_restic_init
+  changed_when: "'created restic repository' in backup_restic_init.stdout"
+  when: not ansible_check_mode
+
+- name: Flush handlers before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the nightly timer
+  ansible.builtin.systemd:
+    name: homelab-backup.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode

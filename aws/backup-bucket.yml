@@ -1,0 +1,91 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Home lab backups: a private, encrypted S3 bucket for restic and an IAM user
+  that can only read and write that bucket.
+
+  Deploy (from the HomeLab folder):
+    aws cloudformation deploy --region us-east-2 --stack-name homelab-backup
+      --template-file aws/backup-bucket.yml --capabilities CAPABILITY_NAMED_IAM
+  Then create the access key (shown once):
+    aws iam create-access-key --user-name homelab-backup
+
+Resources:
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub homelab-backup-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: project
+          Value: homelab
+
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt BackupBucket.Arn
+              - !Sub ${BackupBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  BackupUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: homelab-backup
+      Policies:
+        - PolicyName: restic-bucket-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource: !GetAtt BackupBucket.Arn
+              - Sid: ReadWriteObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub ${BackupBucket.Arn}/*
+      Tags:
+        - Key: project
+          Value: homelab
+
+Outputs:
+  BucketName:
+    Description: Put this in backup_s3_bucket (inventory/group_vars/all/main.yml)
+    Value: !Ref BackupBucket
+  ResticRepository:
+    Description: restic repository URL
+    Value: !Sub s3:s3.${AWS::Region}.amazonaws.com/${BackupBucket}

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Nightly home lab backup: dump databases, back up to S3 with restic,
+# apply retention, then tell Uptime Kuma it worked.
+# Run by homelab-backup.service; managed by Ansible (roles/backup).
+set -uo pipefail
+
+# shellcheck source=/dev/null
+. /etc/restic/env
+RESTIC=/usr/local/bin/restic
+failed=0
+
+log() { echo "[homelab-backup] $*"; }
+
+log "Dumping databases"
+# shellcheck source=/dev/null
+. /etc/restic/dumps.sh || failed=1
+
+log "Backing up"
+"$RESTIC" backup \
+  --files-from /etc/restic/paths \
+  --exclude-file /etc/restic/excludes \
+  --tag nightly \
+  --host "$(hostname)" || failed=1
+
+log "Applying retention"
+"$RESTIC" forget --tag nightly --host "$(hostname)" \
+  --keep-daily "${KEEP_DAILY:-7}" \
+  --keep-weekly "${KEEP_WEEKLY:-4}" \
+  --keep-monthly "${KEEP_MONTHLY:-6}" \
+  --prune || failed=1
+
+# Sundays: verify the repository and re-read 5% of the stored data
+if [ "$(date +%u)" = 7 ]; then
+  log "Weekly integrity check"
+  "$RESTIC" check --read-data-subset=5% || failed=1
+fi
+
+if [ "$failed" -ne 0 ]; then
+  log "FAILED (see messages above)"
+  exit 1
+fi
+
+if [ -n "${KUMA_PUSH_URL:-}" ]; then
+  curl -fsS -m 10 --retry 3 "${KUMA_PUSH_URL}?status=up&msg=OK" >/dev/null || log "Could not reach Uptime Kuma"
+fi
+log "Done"

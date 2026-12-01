@@ -1,0 +1,14 @@
+# Managed by Ansible (roles/backup)
+[Unit]
+Description=Home lab backup to S3 (restic)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=KEEP_DAILY={{ backup_keep_daily }}
+Environment=KEEP_WEEKLY={{ backup_keep_weekly }}
+Environment=KEEP_MONTHLY={{ backup_keep_monthly }}
+ExecStart=/usr/local/bin/homelab-backup
+Nice=10
+IOSchedulingClass=idle

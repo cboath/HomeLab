@@ -1,0 +1,14 @@
+---
+- name: Restart prometheus
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [prometheus]
+    state: restarted
+  when: not ansible_check_mode
+
+- name: Restart grafana
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [grafana]
+    state: restarted
+  when: not ansible_check_mode

@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/monitoring). Where Grafana sends alerts:
+# a Home Assistant webhook, which an HA automation turns into a phone push.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: home-assistant
+    receivers:
+      - uid: homelab-ha-webhook
+        type: webhook
+        settings:
+          url: "{{ monitoring_ha_url }}/api/webhook/{{ monitoring_ha_webhook_id }}"
+          httpMethod: POST
+
+policies:
+  - orgId: 1
+    receiver: home-assistant
+    group_by: [alertname, instance]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

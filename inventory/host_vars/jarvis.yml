@@ -1,3 +1,29 @@
 ---
 # Jarvis has its own login; every Pi uses the one in group_vars/all/main.yml.
 ansible_user: cteater
+
+# ---- Backups (roles/backup) ----
+backup_paths:
+  - /home/cteater/homeassistant/config
+  - /home/cteater/Development/ttrjarvis/dashboard/data
+  - /var/lib/docker/volumes/homebase_files/_data
+
+backup_excludes:
+  - /home/cteater/homeassistant/config/home-assistant_v2.db*   # history; large, rebuilt automatically
+  - /home/cteater/homeassistant/config/backups                 # HA's own backup archives
+  - /home/cteater/homeassistant/config/tts
+  - "*.log"
+  - "*.log.*"
+
+# Databases are dumped first (copying a live database's files isn't safe).
+# MySQL holds Cludstok's data. MongoDB is empty (system databases only), so
+# it isn't dumped; add it back here if something starts using it.
+backup_dumps:
+  - name: homebase-postgres.sql.gz
+    container: homebase-postgres-1
+    command: exec pg_dumpall -U "${POSTGRES_USER:-postgres}"
+  - name: mysql-all.sql.gz
+    container: mysql
+    command: >-
+      MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot
+      --all-databases --single-transaction --routines --events

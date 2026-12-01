@@ -1,0 +1,114 @@
+---
+# Prometheus + Grafana + Uptime Kuma on the Pi 5, run with Docker Compose.
+#   Grafana      http://<pi5>:3000   (first login admin/admin, then set a password)
+#   Prometheus   http://<pi5>:9090
+#   Uptime Kuma  http://<pi5>:3001   (create the admin account on first visit)
+# Prometheus scrapes node_exporter on every host in the inventory, so a new
+# box shows up in Grafana after it joins the inventory and this role re-runs.
+
+- name: Create monitoring directories
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - ""
+    - prometheus
+    - grafana/provisioning/datasources
+    - grafana/provisioning/dashboards
+    - grafana/provisioning/alerting
+    - grafana/dashboards
+  register: monitoring_dirs
+
+- name: Write Prometheus scrape config (every host in the inventory)
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ monitoring_dir }}/prometheus/prometheus.yml"
+    mode: "0644"
+  when: not (ansible_check_mode and monitoring_dirs is changed)
+  notify: Restart prometheus
+
+- name: Write Grafana data source
+  ansible.builtin.copy:
+    dest: "{{ monitoring_dir }}/grafana/provisioning/datasources/prometheus.yml"
+    mode: "0644"
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          uid: prometheus
+          url: http://prometheus:9090
+          isDefault: true
+  when: not (ansible_check_mode and monitoring_dirs is changed)
+  notify: Restart grafana
+
+- name: Write Grafana dashboard provider
+  ansible.builtin.copy:
+    dest: "{{ monitoring_dir }}/grafana/provisioning/dashboards/homelab.yml"
+    mode: "0644"
+    content: |
+      apiVersion: 1
+      providers:
+        - name: homelab
+          folder: Home Lab
+          type: file
+          options:
+            path: /var/lib/grafana/dashboards
+  when: not (ansible_check_mode and monitoring_dirs is changed)
+  notify: Restart grafana
+
+- name: Write Grafana alert rules (disk, CPU temperature, memory)
+  ansible.builtin.copy:
+    src: alert-rules.yml
+    dest: "{{ monitoring_dir }}/grafana/provisioning/alerting/rules.yml"
+    mode: "0644"
+  when: not (ansible_check_mode and monitoring_dirs is changed)
+  notify: Restart grafana
+
+- name: Write Grafana alert destination (Home Assistant webhook)
+  ansible.builtin.template:
+    src: alert-contact.yml.j2
+    dest: "{{ monitoring_dir }}/grafana/provisioning/alerting/contact.yml"
+    mode: "0644"
+  when: not (ansible_check_mode and monitoring_dirs is changed)
+  notify: Restart grafana
+
+- name: Download the Node Exporter Full dashboard
+  ansible.builtin.get_url:
+    url: "{{ monitoring_node_dashboard_url }}"
+    dest: "{{ monitoring_dir }}/grafana/dashboards/node-exporter-full.json"
+    mode: "0644"
+    force: false
+  when: not ansible_check_mode
+
+# Dashboards exported from grafana.com ask for their data source on import;
+# provisioning has no import step, so point it at ours directly.
+- name: Point the dashboard at the Prometheus data source
+  ansible.builtin.replace:
+    path: "{{ monitoring_dir }}/grafana/dashboards/node-exporter-full.json"
+    regexp: '\$\{DS_PROMETHEUS\}'
+    replace: prometheus
+  when: not ansible_check_mode
+
+- name: Write compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ monitoring_dir }}/compose.yml"
+    mode: "0644"
+  when: not (ansible_check_mode and monitoring_dirs is changed)
+
+- name: Check whether Docker is installed
+  ansible.builtin.stat:
+    path: /usr/bin/docker
+  register: monitoring_docker_bin
+
+- name: Start the monitoring stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    state: present
+  when: not ansible_check_mode or (monitoring_docker_bin.stat.exists and monitoring_dirs is not changed)
+
+- name: Show the webhook id for the Home Assistant automation
+  ansible.builtin.debug:
+    msg: "Home Assistant webhook id: {{ monitoring_ha_webhook_id }}"

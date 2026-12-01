@@ -1,0 +1,27 @@
+---
+backup_restic_version: 0.19.1
+backup_restic_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+backup_restic_release_url: "https://github.com/restic/restic/releases/download/v{{ backup_restic_version }}"
+
+backup_repository: "s3:s3.{{ backup_s3_region }}.amazonaws.com/{{ backup_s3_bucket }}"
+
+# Folders to back up and patterns to skip; set per host in host_vars.
+backup_paths: []
+backup_excludes: []
+
+# Databases dumped to backup_dump_dir before each run; set per host.
+# Each item: {name: file name, container: docker container, command: shell run inside it}
+backup_dumps: []
+backup_dump_dir: /var/backups/homelab-dumps
+
+# Retention (restic forget)
+backup_keep_daily: 7
+backup_keep_weekly: 4
+backup_keep_monthly: 6
+
+# Nightly run time (systemd OnCalendar); a random delay up to 15 min is added.
+backup_schedule: "*-*-* 03:15:00"
+
+# Optional Uptime Kuma push URL; pinged only after a fully successful run, so
+# a failed or missed backup turns the monitor red and alerts your phone.
+backup_kuma_push_url: ""

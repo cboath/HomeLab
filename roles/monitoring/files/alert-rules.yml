@@ -1,0 +1,104 @@
+# Grafana alert rules, provisioned by Ansible (roles/monitoring).
+# Each rule fires per host and must stay true for 10 minutes before alerting,
+# so a brief spike doesn't page you. Edit thresholds here, not in the Grafana UI.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: homelab-health
+    folder: Home Lab
+    interval: 1m
+    rules:
+      - uid: homelab-disk-full
+        title: Disk almost full
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 'Disk on {{ $labels.instance }} is {{ printf "%.0f" $values.A.Value }}% full'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                100 * (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!="rootfs"}
+                / node_filesystem_size_bytes{mountpoint="/",fstype!="rootfs"})
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - type: query
+                  evaluator: { type: gt, params: [85] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+
+      - uid: homelab-cpu-hot
+        title: CPU running hot
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 'CPU on {{ $labels.instance }} is at {{ printf "%.0f" $values.A.Value }}°C'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max by (instance) (node_thermal_zone_temp)
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - type: query
+                  evaluator: { type: gt, params: [75] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+
+      - uid: homelab-memory-low
+        title: Memory almost full
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: 'Only {{ printf "%.0f" $values.A.Value }}% memory free on {{ $labels.instance }}'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - type: query
+                  evaluator: { type: lt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }

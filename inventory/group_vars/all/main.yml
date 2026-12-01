@@ -16,3 +16,7 @@ pihole_primary_url: "http://{{ hostvars['pihole'].ansible_host }}"
 # Safe defaults: only lab_pis turn these on (see group_vars/lab_pis.yml).
 manage_packages: false
 harden_ssh: false
+
+# Backups: from the CloudFormation stack output (aws/backup-bucket.yml)
+backup_s3_region: us-east-2
+backup_s3_bucket: homelab-backup-419323029079-us-east-2   # CHANGE ME: stack output BucketName

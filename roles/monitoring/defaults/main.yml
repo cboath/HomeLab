@@ -1,0 +1,15 @@
+---
+monitoring_dir: /opt/monitoring
+monitoring_retention: 30d
+monitoring_scrape_interval: 30s
+
+# Grafana dashboard "Node Exporter Full" (grafana.com dashboard 1860)
+monitoring_node_dashboard_url: https://grafana.com/api/dashboards/1860/revisions/latest/download
+
+# Grafana alerts go to a Home Assistant webhook automation.
+monitoring_ha_url: "http://{{ hostvars['jarvis'].ansible_host }}:8123"
+# Random webhook id, generated once and kept on your Mac outside the repo
+# (~/.homelab-ha-webhook-id) so it never lands in git.
+monitoring_ha_webhook_id: >-
+  {{ lookup('ansible.builtin.password', lookup('env', 'HOME') ~ '/.homelab-ha-webhook-id',
+  chars=['ascii_letters', 'digits'], length=32) }}

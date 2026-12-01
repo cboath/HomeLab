@@ -86,9 +86,85 @@ Check: `curl http://<any-host>:9100/metrics | head` should return metrics from e
 
 Check: `dig @<pi400-ip> example.com` answers. With Wi-Fi off on your phone and Tailscale on, `http://<jarvis-ip>:8123` opens Home Assistant.
 
-## Phase 2 (next)
+## Phase 2: monitoring on the Pi 5
 
-- Prometheus, Grafana and Uptime Kuma on the Pi 5, scraping node_exporter on every host
+`roles/monitoring` runs three containers on the Pi 5:
+
+| Service | URL | What it's for |
+|---|---|---|
+| Grafana | http://192.168.4.39:3000 | Dashboards. First login `admin` / `admin`, then set a password. The **Home Lab > Node Exporter Full** dashboard shows every box. |
+| Prometheus | http://192.168.4.39:9090 | Collects metrics from node_exporter on every host in the inventory. Status > Targets shows which are up. |
+| Uptime Kuma | http://192.168.4.39:3001 | Up/down checks and alerts. Create the admin account on first visit. |
+
+```bash
+ansible-playbook playbooks/site.yml -K --limit pi5 --check --diff
+ansible-playbook playbooks/site.yml -K --limit pi5
+```
+
+A new box is scraped automatically once it is in `inventory/hosts.yml` with a real IP and this play re-runs.
+
+Suggested Uptime Kuma monitors (add in its web UI):
+
+| Name | Type | Target |
+|---|---|---|
+| Home Assistant | HTTP | http://192.168.4.54:8123 |
+| Pi-hole primary | DNS | resolver 192.168.4.48, host example.com |
+| Pi-hole backup | DNS | resolver 192.168.4.27, host example.com |
+| Grafana | HTTP | http://192.168.4.39:3000 |
+| Each Pi | Ping | its IP |
+
+## Phase 3: nightly backups to S3
+
+`roles/backup` backs up Jarvis to S3 every night at about 3:15 with [restic](https://restic.net):
+encrypted on Jarvis before upload, deduplicated, and only changes are sent after the first run.
+
+| What | How |
+|---|---|
+| Home Assistant config (minus the history database and HA's own backup archives) | Folder copy |
+| Homebase uploads, dashboard data | Folder copy |
+| Homebase Postgres, MySQL (includes Cludstok) | Dumped from the containers first, then backed up |
+
+Kept: 7 daily, 4 weekly, 6 monthly. Sundays also verify 5% of the stored data.
+If a run fails or doesn't happen, the Uptime Kuma push monitor goes red and your phone is alerted.
+
+### Setup
+
+1. **Create the bucket and backup user** (AWS CLI, from this folder):
+   ```bash
+   aws cloudformation deploy --region us-east-2 --stack-name homelab-backup \
+     --template-file aws/backup-bucket.yml --capabilities CAPABILITY_NAMED_IAM
+   aws cloudformation describe-stacks --region us-east-2 --stack-name homelab-backup \
+     --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue" --output text
+   aws iam create-access-key --user-name homelab-backup
+   ```
+2. Put the bucket name in `backup_s3_bucket` in `inventory/group_vars/all/main.yml`.
+3. **Uptime Kuma:** Add New Monitor > type **Push**, name "Jarvis backup", Heartbeat Interval `90000`
+   seconds (25 hours). Copy its Push URL.
+4. **Secrets:** `EDITOR="code --wait" ansible-vault edit inventory/group_vars/all/secrets.yml` and add
+   the lines from `secrets.example.yml` under "Backups": a long random `restic_password` (also save it
+   in your password manager; without it the backups can't be restored), the two access key values, and
+   the push URL.
+5. **Install and run the first backup:**
+   ```bash
+   ansible-playbook playbooks/site.yml -K --limit jarvis
+   ssh cteater@192.168.4.54 'sudo systemctl start homelab-backup; sudo journalctl -u homelab-backup -n 30 --no-pager'
+   ```
+
+### Restoring
+
+On Jarvis, `sudo homelab-restic` runs any restic command against the repository:
+
+```bash
+sudo homelab-restic snapshots                         # list backups
+sudo homelab-restic ls latest /home/cteater/homeassistant/config
+sudo homelab-restic restore latest --target /tmp/restore --include /home/cteater/homeassistant/config
+```
+
+Database dumps restore from `/var/backups/homelab-dumps` in a snapshot, e.g.
+`gunzip -c homebase-postgres.sql.gz | docker exec -i homebase-postgres-1 psql -U postgres`.
+
+## Later
+
 - Caddy on Jarvis for friendly names like `ha.home` and `todo.home`
-- restic backups to S3
+- Back up the Pi 5 (Grafana, Uptime Kuma) and the primary Pi-hole
 - Bring Jarvis fully under Ansible

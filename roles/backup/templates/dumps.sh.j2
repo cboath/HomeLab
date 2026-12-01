@@ -1,0 +1,25 @@
+# Managed by Ansible (roles/backup). Sourced by homelab-backup.
+# Each dump goes to a temp file and replaces the last one only if it succeeds.
+# A failed dump is reported but doesn't stop the others.
+dump_failed=0
+dump() {
+  local name="$1" container="$2" cmd="$3" out="{{ backup_dump_dir }}/$1"
+  if ! docker ps --format '{{ '{{' }}.Names{{ '}}' }}' | grep -qx "$container"; then
+    echo "[homelab-backup] dump $name: container $container not running" >&2
+    dump_failed=1; return
+  fi
+  if docker exec "$container" sh -c "$cmd" | gzip > "$out.tmp" && [ -s "$out.tmp" ]; then
+    mv "$out.tmp" "$out"
+    echo "[homelab-backup] dump $name: ok ($(du -h "$out" | cut -f1))"
+  else
+    rm -f "$out.tmp"
+    echo "[homelab-backup] dump $name: FAILED" >&2
+    dump_failed=1
+  fi
+}
+
+{% for d in backup_dumps %}
+dump {{ d.name | quote }} {{ d.container | quote }} {{ d.command | quote }}
+{% endfor %}
+
+[ "$dump_failed" -eq 0 ]

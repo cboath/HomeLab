@@ -27,3 +27,15 @@
   become: true
   roles:
     - pihole_secondary
+
+- name: Monitoring (Prometheus, Grafana, Uptime Kuma)
+  hosts: monitoring_hosts
+  become: true
+  roles:
+    - monitoring
+
+- name: Nightly backups to S3 (restic)
+  hosts: backup_hosts
+  become: true
+  roles:
+    - backup

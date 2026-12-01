@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run any restic command against the home lab repository, e.g.
+#   sudo homelab-restic snapshots
+#   sudo homelab-restic ls latest
+#   sudo homelab-restic restore latest --target /tmp/restore --include /home/cteater/homeassistant/config
+set -euo pipefail
+# shellcheck source=/dev/null
+. /etc/restic/env
+exec /usr/local/bin/restic "$@"
