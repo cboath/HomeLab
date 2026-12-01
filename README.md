@@ -73,7 +73,7 @@ Check: `curl http://<any-host>:9100/metrics | head` should return metrics from e
 2. Generate an auth key in the Tailscale admin console (Settings > Keys).
 3. Create the secrets file:
    ```bash
-   cp inventory/group_vars/all/secrets.example.yml inventory/group_vars/all/secrets.yml
+   cp secrets.example.yml inventory/group_vars/all/secrets.yml
    # fill in the three values, then:
    ansible-vault encrypt inventory/group_vars/all/secrets.yml
    ```
@@ -163,8 +163,68 @@ sudo homelab-restic restore latest --target /tmp/restore --include /home/cteater
 Database dumps restore from `/var/backups/homelab-dumps` in a snapshot, e.g.
 `gunzip -c homebase-postgres.sql.gz | docker exec -i homebase-postgres-1 psql -U postgres`.
 
+## Phase 4: friendly HTTPS names
+
+Caddy on Jarvis serves `https://<name>.lab.christeater.com` for every service in `caddy_sites`
+(`inventory/host_vars/jarvis.yml`), with one Let's Encrypt wildcard certificate. The certificate is
+issued over Route 53 DNS, so nothing is opened to the internet, and the names only resolve at home
+(Pi-hole) and on Tailscale.
+
+| Name | Goes to |
+|---|---|
+| ha | Home Assistant, Jarvis :8123 |
+| todo, homebase, dashboard, cludstok | Jarvis :3000, :8200, :8080, :3001 |
+| grafana, kuma, prometheus | Pi 5 :3000, :3001, :9090 |
+| pihole, pihole2 | 192.168.4.48, 192.168.4.27 |
+
+To add a name: add a line to `caddy_sites`, then `ansible-playbook playbooks/site.yml -K --limit jarvis`.
+No DNS change is needed.
+
+### Setup
+
+1. **Route 53 user for certificates** (from this folder):
+   ```bash
+   ZONE=$(aws route53 list-hosted-zones-by-name --dns-name christeater.com \
+     --query "HostedZones[0].Id" --output text | sed 's|/hostedzone/||')
+   aws cloudformation deploy --region us-east-2 --stack-name homelab-caddy-dns \
+     --template-file aws/caddy-dns.yml --capabilities CAPABILITY_NAMED_IAM \
+     --parameter-overrides HostedZoneId=$ZONE
+   aws iam create-access-key --user-name homelab-caddy-dns
+   ```
+2. **Secrets:** `EDITOR="code --wait" ansible-vault edit inventory/group_vars/all/secrets.yml` and add
+   `caddy_aws_access_key_id` and `caddy_aws_secret_access_key` from step 1.
+3. **Home Assistant must trust Caddy.** In `/home/cteater/homeassistant/config/configuration.yaml`, the
+   `http:` section needs Jarvis's address in `trusted_proxies` (keep any entries already there):
+   ```yaml
+   http:
+     use_x_forwarded_for: true
+     trusted_proxies:
+       - 127.0.0.1        # tailscale serve
+       - ::1
+       - 192.168.4.54     # Caddy
+   ```
+   Then restart Home Assistant (Settings > System > Restart).
+4. **Primary Pi-hole answers the lab names.** Check for existing custom lines first; if this prints
+   anything other than `[]`, add the new line to that list instead of replacing it:
+   ```bash
+   ssh ttr@192.168.4.48 'sudo pihole-FTL --config misc.dnsmasq_lines'
+   ssh ttr@192.168.4.48 "sudo pihole-FTL --config misc.dnsmasq_lines '[\"address=/lab.christeater.com/192.168.4.54\"]'"
+   ```
+   The backup Pi-hole gets the same setting from Ansible.
+5. **Apply:**
+   ```bash
+   ansible-playbook playbooks/site.yml -K --limit jarvis,pi400,pi5
+   ```
+   The first run builds the Caddy image on Jarvis, which takes a few minutes.
+6. **Tailscale names away from home:** Tailscale admin console > DNS > Nameservers > Add nameserver >
+   Custom: `192.168.4.48`, turn on **Restrict to domain**, domain `lab.christeater.com`. Add `192.168.4.27`
+   the same way.
+7. **Check:** `dig +short ha.lab.christeater.com @192.168.4.48` prints `192.168.4.54`, and
+   `https://ha.lab.christeater.com` opens with a valid certificate. If not, run
+   `ssh cteater@192.168.4.54 'docker logs caddy --tail 30'`.
+
 ## Later
 
-- Caddy on Jarvis for friendly names like `ha.home` and `todo.home`
 - Back up the Pi 5 (Grafana, Uptime Kuma) and the primary Pi-hole
 - Bring Jarvis fully under Ansible
+- Move Uptime Kuma checks to the new names

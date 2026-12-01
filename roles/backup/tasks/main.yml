@@ -37,6 +37,7 @@
   loop:
     - /etc/restic
     - "{{ backup_dump_dir }}"
+    - /var/cache/restic
 
 - name: Write credentials (root-only)
   ansible.builtin.copy:
@@ -48,6 +49,8 @@
       export AWS_ACCESS_KEY_ID={{ backup_aws_access_key_id | quote }}
       export AWS_SECRET_ACCESS_KEY={{ backup_aws_secret_access_key | quote }}
       export KUMA_PUSH_URL={{ backup_kuma_push_url | quote }}
+      # systemd services have no $HOME; give restic a fixed cache location
+      export RESTIC_CACHE_DIR=/var/cache/restic
   no_log: true
 
 - name: Write backup and exclude lists

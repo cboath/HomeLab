@@ -1,0 +1,32 @@
+# Managed by Ansible (roles/caddy). Edit caddy_sites in
+# inventory/host_vars/jarvis.yml, not this file.
+{
+	default_bind {{ caddy_bind }}
+}
+
+*.{{ lab_domain }} {
+	tls {
+		# Credentials come from AWS_* environment variables (compose.yml)
+		dns route53
+		resolvers 1.1.1.1 8.8.8.8
+	}
+
+{% for site in caddy_sites %}
+	@{{ site.name }} host {{ site.name }}.{{ lab_domain }}
+	handle @{{ site.name }} {
+{% if site.tls_upstream | default(false) %}
+		reverse_proxy https://{{ site.upstream }} {
+			transport http {
+				tls_insecure_skip_verify
+			}
+		}
+{% else %}
+		reverse_proxy {{ site.upstream }}
+{% endif %}
+	}
+
+{% endfor %}
+	handle {
+		respond "No lab service called {host}" 404
+	}
+}

@@ -1,0 +1,65 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Home lab HTTPS: an IAM user that lets Caddy on Jarvis prove ownership of
+  lab.christeater.com to Let's Encrypt. It can only add and remove the
+  _acme-challenge TXT record for that name, in the zone you pass in.
+
+  Deploy (from the HomeLab folder):
+    ZONE=$(aws route53 list-hosted-zones-by-name --dns-name christeater.com
+      --query "HostedZones[0].Id" --output text | sed 's|/hostedzone/||')
+    aws cloudformation deploy --region us-east-2 --stack-name homelab-caddy-dns
+      --template-file aws/caddy-dns.yml --capabilities CAPABILITY_NAMED_IAM
+      --parameter-overrides HostedZoneId=$ZONE
+  Then create the access key (shown once):
+    aws iam create-access-key --user-name homelab-caddy-dns
+
+Parameters:
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: Route 53 hosted zone for christeater.com
+  LabDomain:
+    Type: String
+    Default: lab.christeater.com
+    Description: The name the wildcard certificate covers (*.<LabDomain>)
+
+Resources:
+  CaddyDnsUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: homelab-caddy-dns
+      Policies:
+        - PolicyName: acme-dns-challenge
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: FindZone
+                Effect: Allow
+                Action:
+                  - route53:ListHostedZones
+                  - route53:ListHostedZonesByName
+                Resource: "*"
+              - Sid: ReadZoneAndChanges
+                Effect: Allow
+                Action:
+                  - route53:ListResourceRecordSets
+                  - route53:GetChange
+                Resource:
+                  - !Sub arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}
+                  - !Sub arn:${AWS::Partition}:route53:::change/*
+              - Sid: WriteOnlyTheChallengeRecord
+                Effect: Allow
+                Action: route53:ChangeResourceRecordSets
+                Resource: !Sub arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}
+                Condition:
+                  ForAllValues:StringEquals:
+                    route53:ChangeResourceRecordSetsNormalizedRecordNames:
+                      - !Sub _acme-challenge.${LabDomain}
+                    route53:ChangeResourceRecordSetsRecordTypes:
+                      - TXT
+      Tags:
+        - Key: project
+          Value: homelab
+
+Outputs:
+  UserName:
+    Value: !Ref CaddyDnsUser

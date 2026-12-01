@@ -39,3 +39,9 @@
   become: true
   roles:
     - backup
+
+- name: Friendly HTTPS names (Caddy)
+  hosts: proxy_hosts
+  become: true
+  roles:
+    - caddy

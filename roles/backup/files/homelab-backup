@@ -41,6 +41,11 @@ if [ "$failed" -ne 0 ]; then
 fi
 
 if [ -n "${KUMA_PUSH_URL:-}" ]; then
-  curl -fsS -m 10 --retry 3 "${KUMA_PUSH_URL}?status=up&msg=OK" >/dev/null || log "Could not reach Uptime Kuma"
+  # Uptime Kuma's copied Push URL already carries a query string; replace it.
+  push_base="${KUMA_PUSH_URL%%\?*}"
+  if ! resp=$(curl -sS -m 10 --retry 3 "${push_base}?status=up&msg=OK&ping=" 2>&1) \
+     || ! grep -q '"ok":true' <<<"$resp"; then
+    log "Uptime Kuma push failed: ${resp}"
+  fi
 fi
 log "Done"

@@ -1,0 +1,14 @@
+---
+caddy_dir: /opt/caddy
+# Bump to rebuild the image (e.g. to pick up a newer Caddy 2 release).
+caddy_image_tag: r53-v1.6.3-1
+
+caddy_route53_plugin_version: v1.6.3
+
+# Only listen on the home network address; Tailscale already uses :443 on
+# Jarvis's tailnet address for `tailscale serve`.
+caddy_bind: "{{ ansible_host }}"
+
+# Sites: one entry per name under lab_domain. upstream is host:port; set
+# tls_upstream: true when the upstream itself speaks HTTPS.
+caddy_sites: []

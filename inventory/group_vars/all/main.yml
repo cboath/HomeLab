@@ -20,3 +20,8 @@ harden_ssh: false
 # Backups: from the CloudFormation stack output (aws/backup-bucket.yml)
 backup_s3_region: us-east-2
 backup_s3_bucket: homelab-backup-419323029079-us-east-2   # CHANGE ME: stack output BucketName
+
+# Friendly names: https://<name>.lab_domain, served by Caddy on Jarvis.
+# Both Pi-holes answer *.lab_domain with lab_proxy_ip.
+lab_domain: lab.christeater.com
+lab_proxy_ip: "{{ hostvars['jarvis'].ansible_host }}"

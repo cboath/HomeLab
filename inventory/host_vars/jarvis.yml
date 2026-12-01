@@ -27,3 +27,17 @@ backup_dumps:
     command: >-
       MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot
       --all-databases --single-transaction --routines --events
+
+# ---- Friendly names (roles/caddy) ----
+# https://<name>.lab.christeater.com -> upstream
+caddy_sites:
+  - { name: ha, upstream: "127.0.0.1:8123" }   # localhost: HA trusts it as a proxy
+  - { name: todo, upstream: "192.168.4.54:3000" }
+  - { name: homebase, upstream: "192.168.4.54:8200" }
+  - { name: dashboard, upstream: "192.168.4.54:8080" }
+  - { name: cludstok, upstream: "192.168.4.54:3001" }
+  - { name: grafana, upstream: "{{ hostvars['pi5'].ansible_host }}:3000" }
+  - { name: kuma, upstream: "{{ hostvars['pi5'].ansible_host }}:3001" }
+  - { name: prometheus, upstream: "{{ hostvars['pi5'].ansible_host }}:9090" }
+  - { name: pihole, upstream: "{{ hostvars['pihole'].ansible_host }}:80" }
+  - { name: pihole2, upstream: "{{ hostvars['pi400'].ansible_host }}:80" }

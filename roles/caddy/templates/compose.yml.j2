@@ -1,0 +1,24 @@
+# Managed by Ansible (roles/caddy). Edit the template, not this file.
+services:
+  caddy:
+    build: .
+    image: homelab-caddy:{{ caddy_image_tag }}
+    container_name: caddy
+    # Host networking: Caddy binds only to {{ caddy_bind }} (see Caddyfile) and
+    # reaches Home Assistant, which also uses host networking, directly.
+    network_mode: host
+    environment:
+      AWS_ACCESS_KEY_ID: "{{ caddy_aws_access_key_id }}"
+      AWS_SECRET_ACCESS_KEY: "{{ caddy_aws_secret_access_key }}"
+      AWS_REGION: us-east-1
+    volumes:
+      # Mount the folder, not the file: Ansible replaces the file on change,
+      # and a single-file mount would keep showing the old copy.
+      - ./etc:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

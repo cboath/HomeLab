@@ -20,7 +20,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      GF_SERVER_ROOT_URL: "http://{{ ansible_host }}:3000"
+      GF_SERVER_ROOT_URL: "{{ ('https://grafana.' ~ lab_domain) if lab_domain is defined else ('http://' ~ ansible_host ~ ':3000') }}"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       TZ: "{{ timezone }}"
     volumes:

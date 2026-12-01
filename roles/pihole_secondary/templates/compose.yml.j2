@@ -10,6 +10,12 @@ services:
       # variables, so anything pinned here must also be excluded from
       # nebula-sync below.
       FTLCONF_webserver_api_password: "{{ pihole_secondary_password }}"
+{% if lab_domain is defined %}
+      # *.{{ lab_domain }} -> Caddy on Jarvis. Not synced from the primary
+      # (misc settings aren't), so it's set here; the primary gets the same
+      # line by hand (README, Phase 4).
+      FTLCONF_misc_dnsmasq_lines: "address=/{{ lab_domain }}/{{ lab_proxy_ip }}"
+{% endif %}
     volumes:
       - ./etc-pihole:/etc/pihole
     cap_add:
