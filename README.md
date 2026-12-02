@@ -223,7 +223,40 @@ No DNS change is needed.
    `https://ha.lab.christeater.com` opens with a valid certificate. If not, run
    `ssh cteater@192.168.4.54 'docker logs caddy --tail 30'`.
 
+## Phase 5: morning video briefing
+
+`roles/briefing` builds a ~1-minute narrated video on Jarvis every morning at 7:15 and puts a
+"Morning video" link on the Second Brain Today tab. It covers last night's backup, anything down or
+low on disk (from Prometheus on the Pi 5), anything the overnight self-heal fixed, today's top 3
+tasks, open agent questions and a lunch pick. Videos live in a private Second Brain bucket and
+delete themselves after 14 days.
+
+| Piece | Where |
+|---|---|
+| Lab check, narration (Piper), slides + video (ffmpeg), upload | `/usr/local/bin/homelab-briefing` on Jarvis |
+| Script, storage, the Today-tab link | Second Brain API (`/briefing/*`, PRD F12) |
+
+### Setup
+
+1. Deploy Second Brain first (`sam deploy`, then `npm run web:deploy`); it creates the video bucket.
+2. Put the stack's `ApiUrl` in `briefing_api_url` in `inventory/host_vars/jarvis.yml`.
+3. **Secrets:** `EDITOR="code --wait" ansible-vault edit inventory/group_vars/all/secrets.yml` and add
+   `briefing_sb_api_key` (the same x-api-key the web page uses). Optional: an Uptime Kuma Push monitor
+   ("Morning video", Heartbeat Interval `90000`) and its URL as `briefing_kuma_push_url`.
+4. **Install and make one now:**
+   ```bash
+   ansible-playbook playbooks/site.yml -K --limit jarvis
+   ssh cteater@192.168.4.54 'sudo systemctl start homelab-briefing; sudo journalctl -u homelab-briefing -n 20 --no-pager'
+   ```
+   Then open the Today tab. To render without uploading: `sudo homelab-briefing --dry-run --out /tmp`.
+
 ## Later
+
+- Restart-and-verify: a pre-dawn check that restarts failed services, re-checks 10 minutes later,
+  writes what it fixed to `/var/lib/homelab-briefing/fixed.json` (the morning video reads it) and
+  alerts the phone only for what's still broken
+- Disk-space keeper: hold free space above a threshold on Jarvis and the Pis; stage cleanups and ask
+  before deleting anything
 
 - Back up the Pi 5 (Grafana, Uptime Kuma) and the primary Pi-hole
 - Bring Jarvis fully under Ansible

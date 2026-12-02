@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Morning video briefing: check the lab, get today's script from Second Brain,
+narrate + render a ~1-minute video, upload it, and register it so the Today tab
+shows a "watch" link. Run by homelab-briefing.service; managed by Ansible
+(roles/briefing). Standard library only, plus ffmpeg and Piper on PATH.
+
+  sudo systemctl start homelab-briefing && journalctl -u homelab-briefing -f
+  sudo homelab-briefing --dry-run       # build the video locally, skip upload
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ENV = os.environ
+API_URL = ENV.get("SB_API_URL", "").rstrip("/")
+API_KEY = ENV.get("SB_API_KEY", "")
+PROM_URL = ENV.get("PROM_URL", "").rstrip("/")
+KUMA_PUSH_URL = ENV.get("KUMA_PUSH_URL", "")
+PIPER = ENV.get("PIPER_BIN", "/opt/piper/piper")
+VOICE = ENV.get("PIPER_VOICE", "/opt/piper/voices/en_US-ryan-medium.onnx")
+LOW_DISK_PCT = float(ENV.get("LOW_DISK_PCT", "15"))
+STATE_DIR = Path(ENV.get("STATE_DIR", "/var/lib/homelab-briefing"))
+
+W, H = 1280, 720
+BG, ACCENT, TEXT, MUTED = "0x111318", "0x7aa2ff", "0xe8eaf0", "0x9aa1b2"
+FONT = ENV.get("FONT", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+FONT_BOLD = ENV.get("FONT_BOLD", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+
+
+def log(msg):
+    print(f"[homelab-briefing] {msg}", flush=True)
+
+
+# ---- Second Brain API ------------------------------------------------------------
+
+def api(method, path, body=None, timeout=30):
+    req = urllib.request.Request(
+        f"{API_URL}{path}",
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"x-api-key": API_KEY, "content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{method} {path} -> {e.code}: {e.read()[:300].decode(errors='replace')}") from None
+
+
+# ---- Lab status ------------------------------------------------------------------
+
+def backup_status():
+    """ok if the last homelab-backup run succeeded within ~30 h; None if unknown."""
+    try:
+        out = subprocess.run(
+            ["systemctl", "show", "homelab-backup.service", "-p", "Result", "-p", "ExecMainExitTimestampMonotonic"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+    except Exception:
+        return None
+    props = dict(line.split("=", 1) for line in out.strip().splitlines() if "=" in line)
+    ran_us = int(props.get("ExecMainExitTimestampMonotonic", "0") or 0)
+    if ran_us == 0:
+        return None  # hasn't run since boot
+    uptime_us = float(Path("/proc/uptime").read_text().split()[0]) * 1e6
+    age_h = (uptime_us - ran_us) / 3.6e9
+    if age_h > 30:
+        return {"ok": False, "note": "didn't run last night"}
+    return {"ok": props.get("Result") == "success"}
+
+
+def prom(query):
+    url = f"{PROM_URL}/api/v1/query?" + urllib.parse.urlencode({"query": query})
+    with urllib.request.urlopen(url, timeout=10) as r:
+        data = json.loads(r.read())
+    return data["data"]["result"]
+
+
+def host_of(instance):
+    """roles/monitoring labels node targets with the inventory name ("jarvis")."""
+    return instance.rsplit(":", 1)[0]
+
+
+def collect_lab():
+    lab = {"down": [], "fixed": [], "lowDisk": []}
+    b = backup_status()
+    if b is not None:
+        lab["backup"] = b
+    if PROM_URL:
+        try:
+            for r in prom("up == 0"):
+                m = r["metric"]
+                host, job = host_of(m.get("instance", "?")), m.get("job", "")
+                lab["down"].append((host if job in ("node", "") else f"{host} {job}")[:60])
+            q = (
+                '100 * node_filesystem_avail_bytes{mountpoint="/"} '
+                f'/ node_filesystem_size_bytes{{mountpoint="/"}} < {LOW_DISK_PCT}'
+            )
+            for r in prom(q):
+                lab["lowDisk"].append({"host": host_of(r["metric"].get("instance", "?"))[:40],
+                                       "freePct": round(float(r["value"][1]), 1)})
+        except Exception as e:  # monitoring itself is down: that's news too
+            log(f"Prometheus unreachable: {e}")
+            lab["down"].append("monitoring (Pi 5)")
+    # Written by the overnight self-heal (restart-and-verify) when it fixes something.
+    fixed_file = STATE_DIR / "fixed.json"
+    if fixed_file.exists():
+        try:
+            lab["fixed"] = [str(x)[:60] for x in json.loads(fixed_file.read_text())][:10]
+        except Exception:
+            pass
+        fixed_file.unlink(missing_ok=True)
+    lab["down"] = sorted(set(lab["down"]))[:10]
+    lab["lowDisk"] = lab["lowDisk"][:10]
+    return lab
+
+
+# ---- Rendering -------------------------------------------------------------------
+
+def run(cmd, **kw):
+    subprocess.run(cmd, check=True, capture_output=True, **kw)
+
+
+def duration(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return float(out.strip())
+
+
+def speak(text, wav, work):
+    """Piper if installed; ffmpeg's built-in flite voice otherwise."""
+    if Path(PIPER).exists() and Path(VOICE).exists():
+        subprocess.run([PIPER, "--model", VOICE, "--output_file", str(wav)],
+                       input=text.encode(), check=True, capture_output=True)
+        return
+    txt = work / (wav.stem + ".say.txt")
+    txt.write_text(text)
+    run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"flite=textfile={txt}:voice=slt", str(wav)])
+
+
+def drawtext(textfile, size, color, x, y, font=FONT):
+    return (f"drawtext=fontfile={font}:textfile={textfile}:expansion=none:"
+            f"fontsize={size}:fontcolor={color}:x={x}:y={y}:line_spacing={size // 3}")
+
+
+def render_scene(i, n, scene, date_label, work):
+    wav = work / f"s{i}.wav"
+    speak(scene["narration"], wav, work)
+    dur = duration(wav) + 0.7
+
+    heading = work / f"s{i}.h.txt"
+    heading.write_text(scene["heading"])
+    body_lines = []
+    for line in scene["lines"][:7]:
+        body_lines += textwrap.wrap(line, 44) or [""]
+    body = work / f"s{i}.b.txt"
+    body.write_text("\n".join(body_lines[:9]))
+    corner = work / f"s{i}.c.txt"
+    corner.write_text(f"{date_label}   {i + 1} / {n}")
+
+    vf = ",".join([
+        f"drawbox=x=96:y=96:w=72:h=8:color={ACCENT}:t=fill",
+        drawtext(heading, 64, ACCENT, 96, 130, FONT_BOLD),
+        drawtext(body, 40, TEXT, 96, 250),
+        drawtext(corner, 26, MUTED, 96, H - 80),
+    ])
+    out = work / f"s{i}.mp4"
+    run([
+        "ffmpeg", "-y",
+        "-f", "lavfi", "-i", f"color=c={BG}:s={W}x{H}:r=30:d={dur:.2f}",
+        "-i", str(wav),
+        "-filter_complex", f"[0]{vf}[v];[1]aresample=44100,apad[a]",
+        "-map", "[v]", "-map", "[a]", "-t", f"{dur:.2f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-ac", "1",
+        str(out),
+    ])
+    return out
+
+
+def render(script, work):
+    scenes = script["scenes"]
+    date_label = time.strftime("%a %b %-d", time.strptime(script["date"], "%Y-%m-%d"))
+    parts = [render_scene(i, len(scenes), s, date_label, work) for i, s in enumerate(scenes)]
+    listing = work / "parts.txt"
+    listing.write_text("".join(f"file '{p}'\n" for p in parts))
+    final = work / f"briefing-{script['date']}.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+         "-c", "copy", "-movflags", "+faststart", str(final)])
+    return final
+
+
+# ---- Upload + register -----------------------------------------------------------
+
+def upload(path, url):
+    data = path.read_bytes()
+    req = urllib.request.Request(url, method="PUT", data=data, headers={"Content-Type": "video/mp4"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        if r.status not in (200, 204):
+            raise RuntimeError(f"upload failed: HTTP {r.status}")
+
+
+def kuma_ok():
+    if not KUMA_PUSH_URL:
+        return
+    base = KUMA_PUSH_URL.split("?", 1)[0]
+    try:
+        urllib.request.urlopen(f"{base}?status=up&msg=OK&ping=", timeout=10).read()
+    except Exception as e:
+        log(f"Uptime Kuma push failed: {e}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dry-run", action="store_true", help="render to ./ (or --out) and skip upload")
+    ap.add_argument("--script", help="use this script JSON instead of calling the API (testing)")
+    ap.add_argument("--out", help="where --dry-run copies the video (default: current folder)")
+    args = ap.parse_args()
+
+    if args.script:
+        script = json.loads(Path(args.script).read_text())
+    else:
+        if not API_URL or not API_KEY:
+            sys.exit("SB_API_URL and SB_API_KEY must be set (see /etc/homelab-briefing/env)")
+        lab = collect_lab()
+        log(f"Lab: {json.dumps(lab)}")
+        script = api("POST", "/briefing/script", {"lab": lab})
+    log(f"Script for {script['date']}: {', '.join(script['chapters'])}")
+
+    with tempfile.TemporaryDirectory(prefix="briefing-") as tmp:
+        video = render(script, Path(tmp))
+        secs = round(duration(video))
+        log(f"Rendered {secs}s, {video.stat().st_size // 1024} KB")
+        if args.dry_run:
+            dest = Path(args.out or ".") / video.name
+            shutil.copy(video, dest)
+            log(f"Dry run: saved {dest}")
+            return
+        up = api("POST", "/briefing/upload", {"date": script["date"]})
+        upload(video, up["uploadUrl"])
+        api("PUT", f"/briefing/{script['date']}", {
+            "key": up["key"],
+            "title": script["title"],
+            "durationSec": max(1, secs),
+            "chapters": script["chapters"],
+        })
+    log("Registered. It's on the Today tab.")
+    kuma_ok()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as e:
+        log(f"FAILED: {' '.join(map(str, e.cmd))[:200]}\n{(e.stderr or b'')[-800:].decode(errors='replace')}")
+        sys.exit(1)
+    except Exception as e:
+        log(f"FAILED: {e}")
+        sys.exit(1)

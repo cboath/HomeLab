@@ -1,0 +1,23 @@
+---
+# Morning video briefing (roles/briefing). See README "Phase 5".
+
+# Second Brain API (stack output ApiUrl of the second-brain stack). The key
+# goes in secrets.yml as briefing_sb_api_key.
+briefing_api_url: ""
+
+# Build time (systemd OnCalendar). The Today tab says "lands around 7:45".
+briefing_schedule: "*-*-* 07:15:00"
+
+# Prometheus on the Pi 5 (roles/monitoring) for "what's down" and "low disk".
+briefing_prometheus_url: "http://{{ hostvars['pi5'].ansible_host }}:9090"
+briefing_low_disk_pct: 15
+
+# Piper text-to-speech (https://github.com/rhasspy/piper). Falls back to
+# ffmpeg's built-in robot voice if these aren't installed.
+briefing_piper_version: 2023.11.14-2
+briefing_piper_arch: "{{ 'aarch64' if ansible_architecture in ['aarch64', 'arm64'] else 'x86_64' }}"
+briefing_voice: en_US-ryan-medium
+briefing_voice_url: "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium"
+
+# Optional Uptime Kuma push URL; pinged only after a video is registered.
+briefing_kuma_push_url: ""

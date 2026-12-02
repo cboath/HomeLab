@@ -28,6 +28,10 @@ backup_dumps:
       MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot
       --all-databases --single-transaction --routines --events
 
+# ---- Morning video (roles/briefing) ----
+# Second Brain stack output ApiUrl (no trailing slash). The key is in secrets.yml.
+briefing_api_url: "https://pxenfdn1kj.execute-api.us-east-1.amazonaws.com"   # CHANGE ME
+
 # ---- Friendly names (roles/caddy) ----
 # https://<name>.lab.christeater.com -> upstream
 caddy_sites:

@@ -1,0 +1,85 @@
+---
+# Morning video briefing: lab check + Second Brain script -> narrated ~1-minute
+# video -> uploaded and linked on the Second Brain Today tab.
+# Manual run:  sudo systemctl start homelab-briefing && journalctl -u homelab-briefing -f
+# Test render: sudo homelab-briefing --dry-run --out /tmp   (still calls the API for the script)
+
+- name: Check required settings
+  ansible.builtin.assert:
+    that:
+      - briefing_api_url | length > 0
+      - briefing_sb_api_key is defined and briefing_sb_api_key | length > 0
+    fail_msg: >-
+      Set briefing_api_url (host_vars/jarvis.yml) and briefing_sb_api_key (secrets.yml).
+    quiet: true
+
+- name: Install ffmpeg and fonts
+  ansible.builtin.apt:
+    name: [ffmpeg, fonts-dejavu-core, python3]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Create Piper and state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /opt/piper/voices
+    - /var/lib/homelab-briefing
+    - /etc/homelab-briefing
+
+- name: Install Piper {{ briefing_piper_version }}
+  ansible.builtin.unarchive:
+    src: "https://github.com/rhasspy/piper/releases/download/{{ briefing_piper_version }}/piper_linux_{{ briefing_piper_arch }}.tar.gz"
+    dest: /opt
+    remote_src: true
+    creates: /opt/piper/piper
+
+- name: Download the {{ briefing_voice }} voice
+  ansible.builtin.get_url:
+    url: "{{ briefing_voice_url }}/{{ briefing_voice }}.{{ item }}"
+    dest: "/opt/piper/voices/{{ briefing_voice }}.{{ item }}"
+    mode: "0644"
+  loop: [onnx, onnx.json]
+
+- name: Write settings (root-only, holds the API key)
+  ansible.builtin.copy:
+    dest: /etc/homelab-briefing/env
+    mode: "0600"
+    content: |
+      SB_API_URL={{ briefing_api_url }}
+      SB_API_KEY={{ briefing_sb_api_key }}
+      PROM_URL={{ briefing_prometheus_url }}
+      LOW_DISK_PCT={{ briefing_low_disk_pct }}
+      KUMA_PUSH_URL={{ briefing_kuma_push_url }}
+      PIPER_BIN=/opt/piper/piper
+      PIPER_VOICE=/opt/piper/voices/{{ briefing_voice }}.onnx
+  no_log: true
+
+- name: Install the briefing script
+  ansible.builtin.copy:
+    src: homelab-briefing
+    dest: /usr/local/bin/homelab-briefing
+    mode: "0755"
+
+- name: Install systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - homelab-briefing.service
+    - homelab-briefing.timer
+  notify: Reload systemd
+
+- name: Flush handlers before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the morning timer
+  ansible.builtin.systemd:
+    name: homelab-briefing.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode

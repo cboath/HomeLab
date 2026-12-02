@@ -45,3 +45,9 @@
   become: true
   roles:
     - caddy
+
+- name: Morning video briefing for Second Brain
+  hosts: briefing_hosts
+  become: true
+  roles:
+    - briefing

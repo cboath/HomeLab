@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/briefing)
+[Unit]
+Description=Morning video briefing for Second Brain
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/homelab-briefing/env
+ExecStart=/usr/local/bin/homelab-briefing
+Nice=10
+TimeoutStartSec=15min
