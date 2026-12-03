@@ -2,7 +2,7 @@
 """Morning video briefing: check the lab, get today's script from Second Brain,
 narrate + render a ~1-minute video, upload it, and register it so the Today tab
 shows a "watch" link. Run by homelab-briefing.service; managed by Ansible
-(roles/briefing). Standard library only, plus ffmpeg and Piper on PATH.
+(roles/briefing). Standard library only, plus ffmpeg; the voice is Kokoro (or Piper).
 
   sudo systemctl start homelab-briefing && journalctl -u homelab-briefing -f
   sudo homelab-briefing --dry-run       # build the video locally, skip upload
@@ -26,6 +26,12 @@ API_URL = ENV.get("SB_API_URL", "").rstrip("/")
 API_KEY = ENV.get("SB_API_KEY", "")
 PROM_URL = ENV.get("PROM_URL", "").rstrip("/")
 KUMA_PUSH_URL = ENV.get("KUMA_PUSH_URL", "")
+KOKORO_PY = ENV.get("KOKORO_PY", "/opt/kokoro/py/bin/python")
+KOKORO_TTS = ENV.get("KOKORO_TTS", "/usr/local/lib/homelab-briefing/briefing-tts.py")
+KOKORO_MODEL = ENV.get("KOKORO_MODEL", "/opt/kokoro/kokoro-v1.0.int8.onnx")
+KOKORO_VOICES = ENV.get("KOKORO_VOICES", "/opt/kokoro/voices-v1.0.bin")
+KOKORO_VOICE = ENV.get("KOKORO_VOICE", "af_heart")
+KOKORO_SPEED = ENV.get("KOKORO_SPEED", "1.0")
 PIPER = ENV.get("PIPER_BIN", "/opt/piper/piper")
 VOICE = ENV.get("PIPER_VOICE", "/opt/piper/voices/en_US-ryan-medium.onnx")
 LOW_DISK_PCT = float(ENV.get("LOW_DISK_PCT", "15"))
@@ -140,7 +146,14 @@ def duration(path):
 
 
 def speak(text, wav, work):
-    """Piper if installed; ffmpeg's built-in flite voice otherwise."""
+    """Kokoro (natural voice) if installed, then Piper, then ffmpeg's built-in flite voice."""
+    if all(Path(p).exists() for p in (KOKORO_PY, KOKORO_TTS, KOKORO_MODEL, KOKORO_VOICES)):
+        try:
+            subprocess.run([KOKORO_PY, KOKORO_TTS, KOKORO_MODEL, KOKORO_VOICES, KOKORO_VOICE, str(wav), KOKORO_SPEED],
+                           input=text.encode(), check=True, capture_output=True, timeout=300)
+            return
+        except Exception as e:
+            log(f"Kokoro failed, falling back: {e}")
     if Path(PIPER).exists() and Path(VOICE).exists():
         subprocess.run([PIPER, "--model", VOICE, "--output_file", str(wav)],
                        input=text.encode(), check=True, capture_output=True)
@@ -212,6 +225,19 @@ def upload(path, url):
             raise RuntimeError(f"upload failed: HTTP {r.status}")
 
 
+def lab_note(lab):
+    """One-line summary of anything wrong in the lab, for the post-it board (None if all green)."""
+    parts = []
+    b = lab.get("backup")
+    if b and not b.get("ok"):
+        parts.append(f"backup {b.get('note') or 'failed'}")
+    if lab.get("down"):
+        parts.append("down: " + ", ".join(lab["down"]))
+    if lab.get("lowDisk"):
+        parts.append("low disk: " + ", ".join(f"{d['host']} {round(d['freePct'])}% free" for d in lab["lowDisk"]))
+    return ("Lab check " + time.strftime("%-m/%-d") + ": " + "; ".join(parts))[:280] if parts else None
+
+
 def kuma_ok():
     if not KUMA_PUSH_URL:
         return
@@ -237,6 +263,12 @@ def main():
         lab = collect_lab()
         log(f"Lab: {json.dumps(lab)}")
         script = api("POST", "/briefing/script", {"lab": lab})
+        note = lab_note(lab)
+        if note:  # keep problems on the post-it board after the video's watched
+            try:
+                api("POST", "/notes", {"text": note, "source": "lab", "project": "homelab", "ttlDays": 2})
+            except Exception as e:
+                log(f"Post-it failed (video continues): {e}")
     log(f"Script for {script['date']}: {', '.join(script['chapters'])}")
 
     with tempfile.TemporaryDirectory(prefix="briefing-") as tmp:

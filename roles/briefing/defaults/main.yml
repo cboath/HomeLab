@@ -12,8 +12,20 @@ briefing_schedule: "*-*-* 07:15:00"
 briefing_prometheus_url: "http://{{ hostvars['pi5'].ansible_host }}:9090"
 briefing_low_disk_pct: 15
 
-# Piper text-to-speech (https://github.com/rhasspy/piper). Falls back to
-# ffmpeg's built-in robot voice if these aren't installed.
+# Kokoro text-to-speech (https://github.com/thewh1teagle/kokoro-onnx): the
+# natural-sounding voice. af_heart = American female. Others: af_bella, af_nicole,
+# bf_emma (British). Speed 1.0 = normal; 1.1 is a little brisker.
+briefing_kokoro_version: 0.6.1
+# Kokoro doesn't support Python 3.14 (Jarvis's system Python) yet, so it gets
+# its own Python from uv (https://github.com/astral-sh/uv), kept under /opt/uv.
+briefing_kokoro_python: "3.12"
+briefing_uv_arch: "{{ 'aarch64' if ansible_architecture in ['aarch64', 'arm64'] else 'x86_64' }}"
+briefing_kokoro_models_url: https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+briefing_kokoro_voice: af_heart
+briefing_kokoro_speed: "1.0"
+
+# Piper text-to-speech (https://github.com/rhasspy/piper): backup voice if
+# Kokoro fails. ffmpeg's built-in robot voice is the last resort.
 briefing_piper_version: 2023.11.14-2
 briefing_piper_arch: "{{ 'aarch64' if ansible_architecture in ['aarch64', 'arm64'] else 'x86_64' }}"
 briefing_voice: en_US-ryan-medium

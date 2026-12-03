@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Stick a post-it on Chris's Second Brain Today tab (info only, no answer needed).
+  sudo homelab-note "Restarted Uptime Kuma after it hung"
+  sudo homelab-note --days 2 "Backup took 40 min (usually 5)"
+Uses the API settings in /etc/homelab-briefing/env (roles/briefing).
+"""
+import argparse
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+def settings(path="/etc/homelab-briefing/env"):
+    env = {}
+    for line in Path(path).read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env
+
+
+def stick(text, days=None, env=None):
+    env = env or settings()
+    body = {"text": text[:280], "source": "lab", "project": "homelab"}
+    if days:
+        body["ttlDays"] = days
+    req = urllib.request.Request(
+        f"{env['SB_API_URL'].rstrip('/')}/notes",
+        method="POST",
+        data=json.dumps(body).encode(),
+        headers={"x-api-key": env["SB_API_KEY"], "content-type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read())
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("text", nargs="+")
+    ap.add_argument("--days", type=int, help="keep it this many days (default 7)")
+    a = ap.parse_args()
+    try:
+        stick(" ".join(a.text), a.days)
+        print("Stuck it up.")
+    except (urllib.error.URLError, KeyError, OSError) as e:
+        sys.exit(f"homelab-note: {e}")

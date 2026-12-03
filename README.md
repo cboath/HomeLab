@@ -250,6 +250,13 @@ delete themselves after 14 days.
    ```
    Then open the Today tab. To render without uploading: `sudo homelab-briefing --dry-run --out /tmp`.
 
+### Post-its from the lab
+
+Anything worth knowing that needs no answer can go on the Second Brain Today tab's post-it board:
+`sudo homelab-note "Restarted Uptime Kuma after it hung"` (add `--days 2` to change the default 7-day
+life). The morning job also sticks one note whenever something is down, low on disk, or the backup
+failed, so it's still there after you've watched the video. Future self-heal scripts should use it too.
+
 ## Later
 
 - Restart-and-verify: a pre-dawn check that restarts failed services, re-checks 10 minutes later,

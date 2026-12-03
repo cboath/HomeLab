@@ -27,6 +27,9 @@
     mode: "0755"
   loop:
     - /opt/piper/voices
+    - /opt/kokoro
+    - /opt/uv
+    - /usr/local/lib/homelab-briefing
     - /var/lib/homelab-briefing
     - /etc/homelab-briefing
 
@@ -44,6 +47,50 @@
     mode: "0644"
   loop: [onnx, onnx.json]
 
+- name: Install uv (gives Kokoro its own Python)
+  ansible.builtin.unarchive:
+    src: "https://github.com/astral-sh/uv/releases/latest/download/uv-{{ briefing_uv_arch }}-unknown-linux-gnu.tar.gz"
+    dest: /opt/uv
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    creates: /opt/uv/uv
+
+- name: Remove the old system-Python venv (Python 3.14 can't run Kokoro)
+  ansible.builtin.file:
+    path: /opt/kokoro/venv
+    state: absent
+
+- name: Create Kokoro's Python {{ briefing_kokoro_python }} environment
+  ansible.builtin.command: /opt/uv/uv venv --python {{ briefing_kokoro_python }} /opt/kokoro/py
+  args:
+    creates: /opt/kokoro/py/bin/python
+  environment:
+    UV_PYTHON_INSTALL_DIR: /opt/uv/python
+
+- name: Install Kokoro {{ briefing_kokoro_version }} (natural voice)
+  ansible.builtin.command: >-
+    /opt/uv/uv pip install --python /opt/kokoro/py/bin/python
+    kokoro-onnx=={{ briefing_kokoro_version }} soundfile
+  environment:
+    UV_PYTHON_INSTALL_DIR: /opt/uv/python
+  register: briefing_kokoro_pip
+  changed_when: "'Installed' in briefing_kokoro_pip.stderr"
+
+- name: Download the Kokoro model and voices
+  ansible.builtin.get_url:
+    url: "{{ briefing_kokoro_models_url }}/{{ item }}"
+    dest: "/opt/kokoro/{{ item }}"
+    mode: "0644"
+  loop:
+    - kokoro-v1.0.int8.onnx
+    - voices-v1.0.bin
+
+- name: Install the Kokoro helper
+  ansible.builtin.copy:
+    src: briefing-tts.py
+    dest: /usr/local/lib/homelab-briefing/briefing-tts.py
+    mode: "0755"
+
 - name: Write settings (root-only, holds the API key)
   ansible.builtin.copy:
     dest: /etc/homelab-briefing/env
@@ -54,15 +101,21 @@
       PROM_URL={{ briefing_prometheus_url }}
       LOW_DISK_PCT={{ briefing_low_disk_pct }}
       KUMA_PUSH_URL={{ briefing_kuma_push_url }}
+      KOKORO_PY=/opt/kokoro/py/bin/python
+      KOKORO_VOICE={{ briefing_kokoro_voice }}
+      KOKORO_SPEED={{ briefing_kokoro_speed }}
       PIPER_BIN=/opt/piper/piper
       PIPER_VOICE=/opt/piper/voices/{{ briefing_voice }}.onnx
   no_log: true
 
-- name: Install the briefing script
+- name: Install the briefing script and homelab-note
   ansible.builtin.copy:
-    src: homelab-briefing
-    dest: /usr/local/bin/homelab-briefing
+    src: "{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
     mode: "0755"
+  loop:
+    - homelab-briefing
+    - homelab-note
 
 - name: Install systemd service and timer
   ansible.builtin.template:
